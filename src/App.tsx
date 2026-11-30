@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Search, X, Lock } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { AppItem, SiteSettings } from './types';
 import {
@@ -36,6 +37,8 @@ export function App() {
 
   const [activeLegalModal, setActiveLegalModal] = useState<LegalModalType>(null);
   const [secretClicks, setSecretClicks] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const handleSecretFooterClick = () => {
     setSecretClicks((prev) => {
@@ -159,25 +162,39 @@ export function App() {
     }
   };
 
-  // Keyboard shortcut: Ctrl + Shift + A toggles Admin Portal
+  // Keyboard shortcuts: Ctrl+Shift+A toggles Admin, '/' focuses search, 'Escape' clears
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         e.preventDefault();
         if (isAdminRoute) navigateToHome();
         else navigateToAdmin();
+      } else if (e.key === '/' && document.activeElement !== searchInputRef.current && !isAdminRoute) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && searchQuery) {
+        setSearchQuery('');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAdminRoute]);
+  }, [isAdminRoute, searchQuery]);
 
-  // Active apps sorted by admin sortOrder
-  const activeApps = useMemo(() => {
+  // Active apps filtered by search and sorted by admin sortOrder
+  const query = searchQuery.trim().toLowerCase();
+  const visibleApps = useMemo(() => {
     return apps
       .filter((app) => app.status === 'active')
+      .filter((app) => {
+        if (!query) return true;
+        return (
+          app.name.toLowerCase().includes(query) ||
+          app.badge.toLowerCase().includes(query) ||
+          app.category.toLowerCase().includes(query)
+        );
+      })
       .sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [apps]);
+  }, [apps, query]);
 
   const formatDownloads = (count: number) => {
     if (!count || count <= 0) return '1K+ Downloads';
@@ -261,9 +278,61 @@ export function App() {
     );
   }
 
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) {
+      searchInputRef.current?.focus();
+    } else {
+      searchInputRef.current?.blur();
+    }
+  };
+
   return (
     <div className="simple-purple-root">
       <main className="simple-list-container">
+        {/* Clean Purple & Gold Search Bar with Search Button */}
+        <form className="simple-search-bar" onSubmit={handleSearchSubmit} role="search">
+          <Search size={16} className="simple-search-icon" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            className="simple-search-input"
+            placeholder="Search apps or games..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Search apps"
+          />
+          {query === 'admin' && (
+            <button
+              type="button"
+              className="simple-search-clear"
+              onClick={navigateToAdmin}
+              title="Open Admin Portal"
+            >
+              <Lock size={14} />
+            </button>
+          )}
+          {searchQuery && (
+            <button
+              type="button"
+              className="simple-search-clear"
+              onClick={() => {
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+          <button type="submit" className="simple-search-btn" aria-label="Search">
+            <Search size={14} />
+            <span>Search</span>
+          </button>
+        </form>
+
         {isLoading ? (
           <div className="simple-cards-stack">
             {Array.from({ length: 7 }).map((_, idx) => (
@@ -278,9 +347,29 @@ export function App() {
               </div>
             ))}
           </div>
+        ) : visibleApps.length === 0 ? (
+          <div className="simple-empty-box">
+            <p className="simple-empty-text">
+              {searchQuery.trim()
+                ? `No apps found matching "${searchQuery}"`
+                : 'No apps available right now.'}
+            </p>
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                className="simple-gold-btn"
+                onClick={() => {
+                  setSearchQuery('');
+                  searchInputRef.current?.focus();
+                }}
+              >
+                Show All Apps
+              </button>
+            )}
+          </div>
         ) : (
           <div className="simple-cards-stack">
-            {activeApps.map((app) => {
+            {visibleApps.map((app) => {
               const isStarting = recentId === app.id;
               return (
                 <article
@@ -343,6 +432,7 @@ export function App() {
               type="button"
               className="footer-nav-link"
               onClick={() => {
+                setSearchQuery('');
                 setActiveLegalModal(null);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
