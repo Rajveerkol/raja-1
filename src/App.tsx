@@ -1,25 +1,31 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Search, X, CloudDownload, Star, CheckCircle, ShieldCheck, 
-  Rocket, Lock, Sparkles, AlertCircle 
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  Search, X, Lock, Flame, Award, LayoutGrid,
+  ShieldCheck, CheckCircle2, Send, ArrowUp
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { AppItem, SiteSettings } from './types';
-import { 
-  loadStoredApps, saveStoredApps, loadStoredSettings, 
-  saveStoredSettings, incrementDownloadCount 
+import {
+  loadStoredApps, saveStoredApps, loadStoredSettings,
+  saveStoredSettings, incrementDownloadCount
 } from './data';
-import { 
-  isCloudflareConfigured as isSupabaseConfigured, 
-  fetchCloudflareApps as fetchSupabaseApps, 
-  fetchCloudflareSettings as fetchSupabaseSettings, 
+import {
+  isCloudflareConfigured as isSupabaseConfigured,
+  fetchCloudflareApps as fetchSupabaseApps,
+  fetchCloudflareSettings as fetchSupabaseSettings,
   incrementCloudflareDownloads as incrementSupabaseDownloads,
-  upsertCloudflareApp as upsertSupabaseApp, 
   buildCloudflareDownloadUrl as buildDownloadUrl
 } from './cloudflareClient';
+import { SiteHeader } from './components/SiteHeader';
+import { WelcomeBanner } from './components/WelcomeBanner';
+import { TopAppsPodium } from './components/TopAppsPodium';
+import { AppStoreCard } from './components/AppStoreCard';
+import { MobileMenuDrawer } from './components/MobileMenuDrawer';
 import { AdminPage } from './components/AdminPage';
 import { LegalModals, LegalModalType } from './components/LegalModals';
 import './App.css';
+
+type StoreFilterTab = 'all' | 'popular' | 'top_rated';
 
 export function App() {
   // Stale-While-Revalidate: Instant render from localStorage cache (0ms delay)
@@ -33,6 +39,10 @@ export function App() {
   });
   const [settings, setSettingsState] = useState<SiteSettings>(loadStoredSettings());
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<StoreFilterTab>('all');
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
     const p = window.location.pathname.toLowerCase();
     const h = window.location.hash.toLowerCase();
@@ -43,6 +53,18 @@ export function App() {
   const [secretClicks, setSecretClicks] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  // Enforce clean light theme on mount
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', 'light');
+  }, []);
+
+  // Scroll-to-top button visibility
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 420);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   // Check URL hash for modal opening on load / change
   useEffect(() => {
     const handleHash = () => {
@@ -50,13 +72,14 @@ export function App() {
       if (h === '#privacy') setActiveLegalModal('privacy');
       else if (h === '#terms') setActiveLegalModal('terms');
       else if (h === '#contact') setActiveLegalModal('contact');
+      else if (h === '#about') setActiveLegalModal('about');
     };
     handleHash();
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
 
-  // Initialize data (fetch Supabase DB in parallel with fast timeout guard)
+  // Initialize data (fetch Cloudflare D1 in parallel with fast timeout guard)
   useEffect(() => {
     let isMounted = true;
     async function initData() {
@@ -104,19 +127,17 @@ export function App() {
     return () => { isMounted = false; };
   }, []);
 
-  // Sync apps with state and storage
   const setApps = (newApps: AppItem[]) => {
     setAppsState(newApps);
     saveStoredApps(newApps);
   };
 
-  // Sync settings with state and storage
   const setSettings = (newSettings: SiteSettings) => {
     setSettingsState(newSettings);
     saveStoredSettings(newSettings);
   };
 
-  // Route listener: listen to popstate and hashchange
+  // Route listener
   useEffect(() => {
     const checkRoute = () => {
       const p = window.location.pathname.toLowerCase();
@@ -142,7 +163,6 @@ export function App() {
     }
   }, [settings, isAdminRoute]);
 
-  // Navigate helpers
   const navigateToAdmin = () => {
     setIsAdminRoute(true);
     if (window.location.pathname.toLowerCase() !== '/admin') {
@@ -157,9 +177,7 @@ export function App() {
     }
   };
 
-  // Keyboard shortcut listener:
-  // '/' focuses search
-  // 'Ctrl + Shift + A' toggles admin page
+  // Keyboard shortcuts: '/' focuses search, 'Ctrl + Shift + A' toggles admin
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
@@ -169,8 +187,8 @@ export function App() {
       } else if (e.key === '/' && document.activeElement !== searchInputRef.current && !isAdminRoute) {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape') {
-        if (searchQuery) setSearchQuery('');
+      } else if (e.key === 'Escape' && searchQuery) {
+        setSearchQuery('');
       }
     };
 
@@ -178,21 +196,41 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAdminRoute, searchQuery]);
 
-  // Filter apps (only active apps on public view)
+  // Active apps
+  const activeApps = useMemo(() => {
+    return apps
+      .filter((app) => app.status === 'active')
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [apps]);
+
+  // Top 3 Podium Apps
+  const top3Apps = useMemo(() => activeApps.slice(0, 3), [activeApps]);
+
+  // Filtered & sorted catalog apps
   const query = searchQuery.trim().toLowerCase();
-  const visibleApps = apps
-    .filter(app => app.status === 'active')
-    .filter(app => {
-      if (!query) return true;
-      return (
+  const visibleApps = useMemo(() => {
+    let list = activeApps;
+
+    if (query) {
+      list = list.filter((app) =>
         app.name.toLowerCase().includes(query) ||
         app.badge.toLowerCase().includes(query) ||
         app.category.toLowerCase().includes(query)
       );
-    })
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+    }
 
-  // Handle Download Click
+    const sorted = [...list];
+    if (activeTab === 'popular') {
+      sorted.sort((a, b) => (b.downloads || 0) - (a.downloads || 0));
+    } else if (activeTab === 'top_rated') {
+      sorted.sort((a, b) => (b.rating - a.rating) || ((b.downloads || 0) - (a.downloads || 0)));
+    } else {
+      sorted.sort((a, b) => a.sortOrder - b.sortOrder);
+    }
+    return sorted;
+  }, [activeApps, query, activeTab]);
+
+  // Handle Download Click (preserving direct R2 background APK delivery)
   const handleDownloadClick = (e: React.MouseEvent, app: AppItem) => {
     try {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -200,19 +238,17 @@ export function App() {
       const y = (rect.top + rect.height / 2) / window.innerHeight;
 
       confetti({
-        particleCount: 30,
+        particleCount: 32,
         spread: 60,
         origin: { x, y },
-        colors: ['#6366f1', '#4f46e5', '#38bdf8', '#10b981', '#f59e0b'],
+        colors: ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b'],
         disableForReducedMotion: true
       });
-    } catch (err) {
-      // fallback
-    }
+    } catch {}
 
     incrementDownloadCount(app.id);
-    setAppsState(prev => 
-      prev.map(a => a.id === app.id ? { ...a, downloads: (a.downloads || 0) + 1 } : a)
+    setAppsState((prev) =>
+      prev.map((a) => (a.id === app.id ? { ...a, downloads: (a.downloads || 0) + 1 } : a))
     );
 
     if (isSupabaseConfigured()) {
@@ -229,7 +265,6 @@ export function App() {
       return;
     }
 
-    // Direct APK file download & trigger Android package installer
     const { url: finalDownloadUrl, fileName, isDirect } = buildDownloadUrl(
       app.downloadUrl,
       app.apkFileName,
@@ -240,10 +275,6 @@ export function App() {
     link.href = finalDownloadUrl;
     link.setAttribute('download', fileName);
 
-    // CRITICAL: Do NOT set target="_blank" for direct APK downloads!
-    // When target="_blank" is used, mobile browsers navigate away to a blank tab on the Supabase domain,
-    // which displays an external grey warning popup sheet. By leaving target unset and using
-    // Content-Disposition: attachment, Chrome & Android stay on the current website and download directly in the background.
     if (!isDirect) {
       link.setAttribute('target', '_blank');
       link.setAttribute('rel', 'noopener noreferrer');
@@ -258,9 +289,9 @@ export function App() {
     }, 200);
   };
 
-  // Secret footer click to open admin
+  // Secret footer click to open admin (3 rapid clicks)
   const handleSecretFooterClick = () => {
-    setSecretClicks(prev => {
+    setSecretClicks((prev) => {
       const next = prev + 1;
       if (next >= 3) {
         navigateToAdmin();
@@ -270,12 +301,29 @@ export function App() {
     });
   };
 
-  // =========================================================================
-  // IF USER IS ON /admin ROUTE -> RENDER DEDICATED FULL-PAGE ADMIN DASHBOARD
-  // =========================================================================
+  const focusSearchBar = () => {
+    const el = searchInputRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => el.focus(), 200);
+    }
+  };
+
+  const handleSelectSection = (section: 'top' | 'all' | 'popular') => {
+    if (section === 'top') {
+      const el = document.getElementById('top-podium-section');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    setActiveTab(section === 'popular' ? 'popular' : 'all');
+    const dir = document.getElementById('store-catalog-section');
+    if (dir) dir.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  // Render Dedicated Admin Portal when on /admin
   if (isAdminRoute) {
     return (
-      <AdminPage 
+      <AdminPage
         apps={apps}
         setApps={setApps}
         settings={settings}
@@ -285,191 +333,226 @@ export function App() {
     );
   }
 
-  // =========================================================================
-  // OTHERWISE -> RENDER PUBLIC USER WEBSITE
-  // =========================================================================
-  return (
-    <div className="app-container">
-      {/* Header (Admin Box Completely Removed for public visitors) */}
-      <header className="site-header">
-        <div className="header-inner">
-          <div 
-            className="brand-wrapper" 
-            onClick={() => { setSearchQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-            title={settings.siteName}
-          >
-            <div className="brand-icon-box">
-              <Rocket size={28} />
-            </div>
-            <h1 className="brand-title">{settings.siteName}</h1>
-          </div>
-        </div>
-      </header>
+  const siteName = settings.siteName || 'Appvizo';
+  const telegramUrl = settings.telegramLink || 'https://t.me/appvizo_official';
 
-      {/* Hero & Search Bar (Clean floating search without verified app pill) */}
-      <section className="hero-wrapper">
-        <div className="search-container">
-          <div className="search-glass-box">
-            <span className="search-leading-icon">
-              <Search size={20} strokeWidth={2.4} />
+  return (
+    <div className="avz-page-root">
+      {/* 1. Sticky Brand Navbar */}
+      <SiteHeader
+        settings={settings}
+        onOpenDrawer={() => setIsDrawerOpen(true)}
+        onSearchClick={focusSearchBar}
+        onSelectSection={handleSelectSection}
+        onOpenLegal={(type) => setActiveLegalModal(type)}
+      />
+
+      {/* Main Content Container */}
+      <main className="avz-main">
+        {/* 2. Welcome Banner Highlighting Site Name */}
+        <WelcomeBanner settings={settings} appCount={activeApps.length} />
+
+        {/* 3. Top 3 Ranked Podium Showcase */}
+        {!isLoading && top3Apps.length >= 3 && (
+          <TopAppsPodium apps={top3Apps} onDownload={handleDownloadClick} />
+        )}
+
+        {/* 4. Store Notice Bar & Heading */}
+        <section className="avz-catalog-header" id="store-catalog-section">
+          <div className="avz-notice-strip">
+            <span className="avz-notice-badge">VERIFIED</span>
+            <span className="avz-notice-copy">
+              Direct APK Downloads • Zero Redirects
             </span>
-            <input 
+          </div>
+
+          <h1 className="avz-directory-heading">
+            Explore {siteName} Directory
+          </h1>
+
+          {/* Filter Tabs: All Apps | Most Popular | Top Rated */}
+          <div className="avz-filter-tabs" role="tablist" aria-label="App Store Views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'all'}
+              className={`avz-filter-tab ${activeTab === 'all' ? 'active' : ''}`}
+              onClick={() => setActiveTab('all')}
+            >
+              <LayoutGrid size={13} />
+              <span>All Apps</span>
+              <span className="avz-tab-badge">{activeApps.length}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'popular'}
+              className={`avz-filter-tab ${activeTab === 'popular' ? 'active' : ''}`}
+              onClick={() => setActiveTab('popular')}
+            >
+              <Flame size={13} />
+              <span>Popular</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'top_rated'}
+              className={`avz-filter-tab ${activeTab === 'top_rated' ? 'active' : ''}`}
+              onClick={() => setActiveTab('top_rated')}
+            >
+              <Award size={13} />
+              <span>Top Rated</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 5. Clean Search Input */}
+        <div className="avz-search-wrap">
+          <div className="avz-search-box">
+            <Search size={17} className="avz-search-leading" />
+            <input
               ref={searchInputRef}
-              type="text" 
-              className="search-core-input" 
-              placeholder="Search games, utilities, and..."
+              type="text"
+              className="avz-search-input"
+              placeholder="Search apps, games, or tags..."
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              onChange={(e) => setSearchQuery(e.target.value)}
               autoComplete="off"
               spellCheck={false}
               aria-label="Search apps"
             />
-            <div className="search-trailing-actions">
+            <div className="avz-search-actions">
               {query === 'admin' && (
-                <button 
-                  type="button" 
-                  className="btn-clear-search" 
+                <button
+                  type="button"
+                  className="avz-search-clear"
                   onClick={navigateToAdmin}
                   title="Open Admin Portal"
-                  style={{ color: '#6366f1' }}
+                  style={{ color: '#2563eb' }}
                 >
-                  <Lock size={16} />
+                  <Lock size={15} />
                 </button>
               )}
               {searchQuery ? (
-                <button 
-                  type="button" 
-                  className="btn-clear-search" 
+                <button
+                  type="button"
+                  className="avz-search-clear"
                   onClick={() => {
                     setSearchQuery('');
                     searchInputRef.current?.focus();
                   }}
                   aria-label="Clear search"
                 >
-                  <X size={16} strokeWidth={2.5} />
+                  <X size={15} />
                 </button>
               ) : (
-                <span className="kbd-shortcut" title="Press '/' to search">/</span>
+                <span className="avz-kbd-hint" title="Press '/' to search">/</span>
               )}
             </div>
           </div>
         </div>
-      </section>
 
-      {/* Main Apps Grid (3 columns on desktop, 2 on tablet, 1 on mobile) */}
-      <main className="main-wrapper">
-        <div className="grid-apps">
-          {isLoading ? (
-            /* Skeleton Loading State (Ultra Smooth Pulse Shimmer) */
-            Array.from({ length: 6 }).map((_, idx) => (
-              <div key={`skeleton-${idx}`} className="card-skeleton">
-                <div className="skeleton-icon skeleton-shimmer" />
-                <div className="skeleton-info">
-                  <div className="skeleton-title skeleton-shimmer" />
-                  <div className="skeleton-badge skeleton-shimmer" />
+        {/* 6. Applications Store Grid (2-col on desktop, 1-col on mobile) */}
+        {isLoading ? (
+          <div className="avz-apps-grid">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={`skel-${idx}`} className="avz-card-skeleton">
+                <div className="avz-skel-icon" />
+                <div className="avz-skel-info">
+                  <div className="avz-skel-line-lg" />
+                  <div className="avz-skel-line-sm" />
                 </div>
-                <div className="skeleton-button skeleton-shimmer" />
+                <div className="avz-skel-btn" />
               </div>
-            ))
-          ) : visibleApps.length === 0 ? (
-            searchQuery.trim() ? (
-              <div className="empty-state-card animate-fade-in">
-                <div className="empty-icon-box">
-                  <Search size={32} />
-                </div>
-                <h2 className="empty-state-title">No matching apps found</h2>
-                <p className="empty-state-desc">
-                  We couldn&rsquo;t find any app matching &ldquo;<span style={{ color: '#4f46e5', fontWeight: 600 }}>{searchQuery}</span>&rdquo;. Check for spelling errors or try another search term.
-                </p>
-                <button 
-                  type="button" 
-                  className="btn-reset-search"
-                  onClick={() => setSearchQuery('')}
-                >
-                  Clear Search
-                </button>
-              </div>
-            ) : (
-              <div className="empty-state-card animate-fade-in">
-                <div className="empty-icon-box" style={{ background: '#eef2ff', color: '#4f46e5' }}>
-                  <Rocket size={32} />
-                </div>
-                <h2 className="empty-state-title">App Catalog Updating</h2>
-                <p className="empty-state-desc">
-                  Verified applications and games are currently being prepared. Check back shortly!
-                </p>
-                <button 
-                  type="button" 
-                  className="btn-reset-search"
-                  onClick={() => window.location.reload()}
-                >
-                  Refresh Catalog
-                </button>
-              </div>
-            )
-          ) : (
-            visibleApps.map((app) => (
-              <div key={app.id} className="card-app animate-fade-in">
-                {/* App Logo */}
-                <div className="card-icon-wrap">
-                  <img 
-                    src={app.logo} 
-                    alt={`${app.name} icon`} 
-                    className="card-icon-img"
-                    loading="eager"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236366f1'/><text x='50' y='58' font-size='32' font-weight='bold' fill='%23ffffff' text-anchor='middle'>${encodeURIComponent(app.name.slice(0, 2).toUpperCase())}</text></svg>`;
-                    }}
-                  />
-                </div>
+            ))}
+          </div>
+        ) : visibleApps.length === 0 ? (
+          <div className="avz-empty-state">
+            <div className="avz-empty-icon">
+              <Search size={28} />
+            </div>
+            <h2>{searchQuery.trim() ? 'No matching apps found' : 'Catalog Updating'}</h2>
+            <p>
+              {searchQuery.trim()
+                ? `We couldn't find any app matching "${searchQuery}".`
+                : 'Verified apps and games are being prepared. Check back shortly.'}
+            </p>
+            <button
+              type="button"
+              className="avz-empty-reset-btn"
+              onClick={() => {
+                if (searchQuery.trim()) setSearchQuery('');
+                else window.location.reload();
+              }}
+            >
+              {searchQuery.trim() ? 'Clear Search' : 'Refresh Store'}
+            </button>
+          </div>
+        ) : (
+          <div className="avz-apps-grid">
+            {visibleApps.map((app, index) => (
+              <AppStoreCard
+                key={app.id}
+                app={app}
+                rankNumber={index + 1}
+                onDownload={handleDownloadClick}
+              />
+            ))}
+          </div>
+        )}
 
-                {/* App Info */}
-                <div className="card-info">
-                  <h3 className="card-title" title={app.name}>
-                    {app.name}
-                  </h3>
-                  <div className="card-meta">
-                    <span className="rating-badge">
-                      <Star size={12} className="star-icon" />
-                      <span>{app.rating.toFixed(1)}</span>
-                    </span>
-                    <span className="meta-bullet">•</span>
-                    <span className="verified-badge">
-                      <ShieldCheck size={12} className="verified-icon" />
-                      <span>{app.badge || 'Verified'}</span>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Download Pill Button */}
-                <div className="card-action">
-                  <button 
-                    type="button" 
-                    className="btn-download-pill"
-                    onClick={(e) => handleDownloadClick(e, app)}
-                    aria-label={`Download ${app.name} APK`}
-                    title={`Download ${app.name} APK`}
-                  >
-                    <CloudDownload size={14} strokeWidth={2.4} />
-                    <span>{app.buttonText || 'Download APK'}</span>
-                  </button>
-                </div>
+        {/* 7. Quick 3-Step Safe Install Strip */}
+        <section className="avz-install-guide" aria-label="How to Install APK">
+          <div className="avz-guide-header">
+            <ShieldCheck size={16} className="avz-guide-shield" />
+            <span>How to Install Verified APKs Safely</span>
+          </div>
+          <div className="avz-guide-steps">
+            <div className="avz-guide-step">
+              <span className="avz-step-num">1</span>
+              <div className="avz-step-text">
+                <strong>Tap Download</strong>
+                <span>Direct CDN APK transfer</span>
               </div>
-            ))
-          )}
-        </div>
+            </div>
+            <div className="avz-guide-step">
+              <span className="avz-step-num">2</span>
+              <div className="avz-step-text">
+                <strong>Allow Install</strong>
+                <span>Enable Unknown Apps once</span>
+              </div>
+            </div>
+            <div className="avz-guide-step">
+              <span className="avz-step-num">3</span>
+              <div className="avz-step-text">
+                <strong>Open &amp; Play</strong>
+                <span>Verified &amp; malware free</span>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
-      {/* Footer matching exact 4-row layout from reference */}
-      <footer className="site-footer">
-        <div className="footer-layout">
-          {/* Row 1: Home   Privacy Policy   Terms of Service */}
-          <nav className="footer-links-row" aria-label="Footer Primary Navigation">
-            <button 
-              type="button" 
-              className="footer-nav-link"
+      {/* 8. Footer Preserving Exact Legal Links, Admin Trigger & Meta Disclaimer */}
+      <footer className="avz-footer">
+        <div className="avz-footer-inner">
+          <div className="avz-footer-top">
+            <div className="avz-footer-brand">
+              <span className="avz-footer-pill">APPVIZO</span>
+              <span className="avz-footer-name">{siteName}</span>
+            </div>
+            <div className="avz-footer-safe">
+              <CheckCircle2 size={14} className="avz-safe-check" />
+              <span>Malware Checked • Direct Edge CDN</span>
+            </div>
+          </div>
+
+          <nav className="avz-footer-links" aria-label="Footer Navigation">
+            <button
+              type="button"
+              className="avz-footer-link"
               onClick={() => {
                 setSearchQuery('');
                 setActiveLegalModal(null);
@@ -478,55 +561,92 @@ export function App() {
             >
               Home
             </button>
-            <button 
-              type="button" 
-              className="footer-nav-link"
-              onClick={() => setActiveLegalModal('privacy')}
-            >
+            <span className="avz-footer-dot">•</span>
+            <button type="button" className="avz-footer-link" onClick={() => setActiveLegalModal('about')}>
+              About Us
+            </button>
+            <span className="avz-footer-dot">•</span>
+            <button type="button" className="avz-footer-link" onClick={() => setActiveLegalModal('privacy')}>
               Privacy Policy
             </button>
-            <button 
-              type="button" 
-              className="footer-nav-link"
-              onClick={() => setActiveLegalModal('terms')}
-            >
+            <span className="avz-footer-dot">•</span>
+            <button type="button" className="avz-footer-link" onClick={() => setActiveLegalModal('terms')}>
               Terms of Service
+            </button>
+            <span className="avz-footer-dot">•</span>
+            <button type="button" className="avz-footer-link" onClick={() => setActiveLegalModal('contact')}>
+              Contact Us
             </button>
           </nav>
 
-          {/* Row 2: Contact Us */}
-          <div className="footer-contact-row">
-            <button 
-              type="button" 
-              className="footer-nav-link"
-              onClick={() => setActiveLegalModal('contact')}
-            >
-              Contact Us
-            </button>
-          </div>
+          {telegramUrl && (
+            <div className="avz-footer-tg-row">
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="avz-footer-tg-btn"
+              >
+                <Send size={14} />
+                <span>Join Official Telegram Channel for New App Releases</span>
+              </a>
+            </div>
+          )}
 
-          {/* Row 3: © 2026 Appvizo. All rights reserved. */}
-          <div className="footer-copy-row">
-            <p 
-              className="footer-copy-text"
+          <div className="avz-footer-bottom">
+            <p
+              className="avz-footer-copy"
               onClick={handleSecretFooterClick}
-              title={settings.siteName}
+              title={siteName}
             >
-              {settings.footerText || `© 2026 ${settings.siteName}. All rights reserved.`}
+              {settings.footerText || `© 2026 ${siteName}. All rights reserved.`}
             </p>
-          </div>
-
-          {/* Row 4: Meta / Facebook Disclaimer */}
-          <div className="footer-disclaimer-row">
-            <p className="footer-disclaimer-text">
+            <p className="avz-footer-disclaimer">
               Disclaimer: This website is not part of the Facebook website or Meta Platforms, Inc. Additionally, this site is NOT endorsed by Facebook in any way. FACEBOOK is a trademark of META PLATFORMS, INC.
             </p>
           </div>
         </div>
       </footer>
 
-      {/* Fully Functional Legal & Contact Modals */}
-      <LegalModals 
+      {/* 9. Compact Floating Quick Actions */}
+      <div className="avz-floating-dock" aria-label="Quick Actions">
+        {showScrollTop && (
+          <button
+            type="button"
+            className="avz-fab-top"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            title="Scroll to Top"
+            aria-label="Scroll to top"
+          >
+            <ArrowUp size={16} />
+          </button>
+        )}
+        {telegramUrl && (
+          <a
+            href={telegramUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="avz-fab-telegram"
+            title="Official Telegram"
+            aria-label="Join official telegram"
+          >
+            <Send size={19} />
+          </a>
+        )}
+      </div>
+
+      {/* 10. Sliding Mobile Navigation Drawer */}
+      <MobileMenuDrawer
+        isOpen={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        settings={settings}
+        onSelectSection={handleSelectSection}
+        onOpenLegal={(type) => setActiveLegalModal(type)}
+        onNavigateAdmin={navigateToAdmin}
+      />
+
+      {/* 11. Functional Legal & Contact Modals */}
+      <LegalModals
         activeModal={activeLegalModal}
         onClose={() => {
           setActiveLegalModal(null);

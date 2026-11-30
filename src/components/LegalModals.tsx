@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, Shield, FileText, Mail, Send, CheckCircle2, 
-  MessageSquare, ExternalLink, HelpCircle, ArrowRight 
+  MessageSquare, ExternalLink, HelpCircle, Info
 } from 'lucide-react';
 import { SiteSettings } from '../types';
 
-export type LegalModalType = 'privacy' | 'terms' | 'contact' | null;
+export type LegalModalType = 'privacy' | 'terms' | 'contact' | 'about' | null;
 
 interface LegalModalsProps {
   activeModal: LegalModalType;
@@ -25,6 +25,30 @@ export const LegalModals: React.FC<LegalModalsProps> = ({
   const [contactMessage, setContactMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!activeModal) {
+      setIsSubmitted(false);
+      return;
+    }
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeModal]);
 
   if (!activeModal) return null;
 
@@ -64,17 +88,20 @@ export const LegalModals: React.FC<LegalModalsProps> = ({
               {activeModal === 'privacy' && <Shield size={22} />}
               {activeModal === 'terms' && <FileText size={22} />}
               {activeModal === 'contact' && <Mail size={22} />}
+              {activeModal === 'about' && <Info size={22} />}
             </div>
             <div>
               <h2 className="legal-modal-title">
                 {activeModal === 'privacy' && 'Privacy Policy'}
                 {activeModal === 'terms' && 'Terms of Service'}
                 {activeModal === 'contact' && 'Contact Us & Support'}
+                {activeModal === 'about' && `About ${settings.siteName || 'Appvizo'}`}
               </h2>
               <span className="legal-modal-subtitle">
-                {activeModal === 'privacy' && 'Last Updated: October 2026 • Appvizo Security & Privacy'}
-                {activeModal === 'terms' && 'Effective Date: October 2026 • User Agreement'}
+                {activeModal === 'privacy' && 'Last Updated: November 2026 • Appvizo Security & Privacy'}
+                {activeModal === 'terms' && 'Effective Date: November 2026 • User Agreement'}
                 {activeModal === 'contact' && 'We are here to assist you 24/7 with inquiries and app submissions'}
+                {activeModal === 'about' && 'Independent Verified Android App & Game Directory'}
               </span>
             </div>
           </div>
@@ -91,6 +118,29 @@ export const LegalModals: React.FC<LegalModalsProps> = ({
 
         {/* Content Body */}
         <div className="legal-modal-body">
+          {/* =========================================================
+              ABOUT US
+              ========================================================= */}
+          {activeModal === 'about' && (
+            <div className="legal-document-content">
+              <section className="legal-section">
+                <h3>1. About {settings.siteName || 'Appvizo'}</h3>
+                <p>
+                  <strong>{settings.siteName || 'Appvizo'}</strong> is an independent mobile application and gaming directory built
+                  to deliver clean, malware-checked Android APK builds with direct high-speed edge CDN downloads.
+                </p>
+              </section>
+              <section className="legal-section">
+                <h3>2. Direct Edge Downloads &amp; Safety</h3>
+                <ul>
+                  <li><strong>Zero Popups or Redirects:</strong> One click starts the direct APK attachment immediately.</li>
+                  <li><strong>Security Checked:</strong> Applications are verified for signature integrity before listing.</li>
+                  <li><strong>Live Community Metrics:</strong> Compare download activity, ratings, and package sizes upfront.</li>
+                </ul>
+              </section>
+            </div>
+          )}
+
           {/* =========================================================
               PRIVACY POLICY
               ========================================================= */}
