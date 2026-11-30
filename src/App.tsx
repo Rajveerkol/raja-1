@@ -35,6 +35,18 @@ export function App() {
   });
 
   const [activeLegalModal, setActiveLegalModal] = useState<LegalModalType>(null);
+  const [secretClicks, setSecretClicks] = useState(0);
+
+  const handleSecretFooterClick = () => {
+    setSecretClicks((prev) => {
+      const next = prev + 1;
+      if (next >= 3) {
+        navigateToAdmin();
+        return 0;
+      }
+      return next;
+    });
+  };
 
   // Sync URL hash for optional direct legal modal routes (#privacy, #terms, #contact, #about)
   useEffect(() => {
@@ -322,7 +334,69 @@ export function App() {
         )}
       </main>
 
-      {/* Optional direct hash legal modals (#privacy, #terms, #contact, #about) */}
+      {/* Footer matching exact 4-row Appvizo layout */}
+      <footer className="site-footer">
+        <div className="footer-layout">
+          {/* Row 1: Home   Privacy Policy   Terms of Service */}
+          <nav className="footer-links-row" aria-label="Footer Primary Navigation">
+            <button
+              type="button"
+              className="footer-nav-link"
+              onClick={() => {
+                setActiveLegalModal(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className="footer-nav-link"
+              onClick={() => setActiveLegalModal('privacy')}
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              className="footer-nav-link"
+              onClick={() => setActiveLegalModal('terms')}
+            >
+              Terms of Service
+            </button>
+          </nav>
+
+          {/* Row 2: Contact Us */}
+          <div className="footer-contact-row">
+            <button
+              type="button"
+              className="footer-nav-link"
+              onClick={() => setActiveLegalModal('contact')}
+            >
+              Contact Us
+            </button>
+          </div>
+
+          {/* Row 3: © 2026 Appvizo. All rights reserved. */}
+          <div className="footer-copy-row">
+            <p
+              className="footer-copy-text"
+              onClick={handleSecretFooterClick}
+              title={settings.siteName}
+            >
+              {settings.footerText || `© 2026 ${settings.siteName}. All rights reserved.`}
+            </p>
+          </div>
+
+          {/* Row 4: Meta / Facebook Disclaimer */}
+          <div className="footer-disclaimer-row">
+            <p className="footer-disclaimer-text">
+              Disclaimer: This website is not part of the Facebook website or Meta Platforms, Inc. Additionally, this site is NOT endorsed by Facebook in any way. FACEBOOK is a trademark of META PLATFORMS, INC.
+            </p>
+          </div>
+        </div>
+      </footer>
+
+      {/* Functional Legal & Contact Modals */}
       <LegalModals
         activeModal={activeLegalModal}
         onClose={() => {
