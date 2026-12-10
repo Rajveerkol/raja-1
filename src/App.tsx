@@ -215,7 +215,7 @@ export function App() {
         particleCount: 28,
         spread: 55,
         origin: { x, y },
-        colors: ['#fbbf24', '#facc15', '#a855f7', '#ffffff'],
+        colors: ['#fbbf24', '#facc15', '#38bdf8', '#ffffff'],
         disableForReducedMotion: true
       });
     } catch {}
@@ -387,7 +387,7 @@ export function App() {
                       decoding="async"
                       referrerPolicy="no-referrer"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%234c1d95'/><text x='50' y='58' font-size='32' font-weight='bold' fill='%23ffffff' text-anchor='middle'>${encodeURIComponent(app.name.slice(0, 2).toUpperCase())}</text></svg>`;
+                        (e.target as HTMLImageElement).src = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231d4ed8'/><text x='50' y='58' font-size='32' font-weight='bold' fill='%23ffffff' text-anchor='middle'>${encodeURIComponent(app.name.slice(0, 2).toUpperCase())}</text></svg>`;
                       }}
                     />
                   </div>
