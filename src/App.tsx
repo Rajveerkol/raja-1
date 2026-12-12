@@ -1,16 +1,20 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Search, X, Lock } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Search, X, CloudDownload, Star, CheckCircle, ShieldCheck, 
+  Rocket, Lock, Sparkles, AlertCircle 
+} from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { AppItem, SiteSettings } from './types';
-import {
-  loadStoredApps, saveStoredApps, loadStoredSettings,
-  saveStoredSettings, incrementDownloadCount
+import { 
+  loadStoredApps, saveStoredApps, loadStoredSettings, 
+  saveStoredSettings, incrementDownloadCount 
 } from './data';
-import {
-  isCloudflareConfigured as isSupabaseConfigured,
-  fetchCloudflareApps as fetchSupabaseApps,
-  fetchCloudflareSettings as fetchSupabaseSettings,
+import { 
+  isCloudflareConfigured as isSupabaseConfigured, 
+  fetchCloudflareApps as fetchSupabaseApps, 
+  fetchCloudflareSettings as fetchSupabaseSettings, 
   incrementCloudflareDownloads as incrementSupabaseDownloads,
+  upsertCloudflareApp as upsertSupabaseApp, 
   buildCloudflareDownloadUrl as buildDownloadUrl
 } from './cloudflareClient';
 import { AdminPage } from './components/AdminPage';
@@ -18,6 +22,7 @@ import { LegalModals, LegalModalType } from './components/LegalModals';
 import './App.css';
 
 export function App() {
+  // Stale-While-Revalidate: Instant render from localStorage cache (0ms delay)
   const [apps, setAppsState] = useState<AppItem[]>(() => {
     const cached = loadStoredApps();
     return Array.isArray(cached) ? cached : [];
@@ -27,8 +32,7 @@ export function App() {
     return !cached || cached.length === 0;
   });
   const [settings, setSettingsState] = useState<SiteSettings>(loadStoredSettings());
-  const [recentId, setRecentId] = useState<string | null>(null);
-
+  const [searchQuery, setSearchQuery] = useState('');
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
     const p = window.location.pathname.toLowerCase();
     const h = window.location.hash.toLowerCase();
@@ -37,35 +41,22 @@ export function App() {
 
   const [activeLegalModal, setActiveLegalModal] = useState<LegalModalType>(null);
   const [secretClicks, setSecretClicks] = useState(0);
-  const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSecretFooterClick = () => {
-    setSecretClicks((prev) => {
-      const next = prev + 1;
-      if (next >= 3) {
-        navigateToAdmin();
-        return 0;
-      }
-      return next;
-    });
-  };
-
-  // Sync URL hash for optional direct legal modal routes (#privacy, #terms, #contact, #about)
+  // Check URL hash for modal opening on load / change
   useEffect(() => {
     const handleHash = () => {
       const h = window.location.hash.toLowerCase();
       if (h === '#privacy') setActiveLegalModal('privacy');
       else if (h === '#terms') setActiveLegalModal('terms');
       else if (h === '#contact') setActiveLegalModal('contact');
-      else if (h === '#about') setActiveLegalModal('about');
     };
     handleHash();
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
 
-  // Load apps and settings from Cloudflare D1
+  // Initialize data (fetch Supabase DB in parallel with fast timeout guard)
   useEffect(() => {
     let isMounted = true;
     async function initData() {
@@ -113,22 +104,25 @@ export function App() {
     return () => { isMounted = false; };
   }, []);
 
+  // Sync apps with state and storage
   const setApps = (newApps: AppItem[]) => {
     setAppsState(newApps);
     saveStoredApps(newApps);
   };
 
+  // Sync settings with state and storage
   const setSettings = (newSettings: SiteSettings) => {
     setSettingsState(newSettings);
     saveStoredSettings(newSettings);
   };
 
-  // Route listener for /admin
+  // Route listener: listen to popstate and hashchange
   useEffect(() => {
     const checkRoute = () => {
       const p = window.location.pathname.toLowerCase();
       const h = window.location.hash.toLowerCase();
-      setIsAdminRoute(p === '/admin' || p.startsWith('/admin/') || h === '#admin');
+      const isAdmin = p === '/admin' || p.startsWith('/admin/') || h === '#admin';
+      setIsAdminRoute(isAdmin);
     };
 
     window.addEventListener('popstate', checkRoute);
@@ -139,7 +133,7 @@ export function App() {
     };
   }, []);
 
-  // Document title sync
+  // Dynamic document title update
   useEffect(() => {
     if (isAdminRoute) {
       document.title = `Admin Dashboard - ${settings.siteName}`;
@@ -148,6 +142,7 @@ export function App() {
     }
   }, [settings, isAdminRoute]);
 
+  // Navigate helpers
   const navigateToAdmin = () => {
     setIsAdminRoute(true);
     if (window.location.pathname.toLowerCase() !== '/admin') {
@@ -162,7 +157,9 @@ export function App() {
     }
   };
 
-  // Keyboard shortcuts: Ctrl+Shift+A toggles Admin, '/' focuses search, 'Escape' clears
+  // Keyboard shortcut listener:
+  // '/' focuses search
+  // 'Ctrl + Shift + A' toggles admin page
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
@@ -172,57 +169,50 @@ export function App() {
       } else if (e.key === '/' && document.activeElement !== searchInputRef.current && !isAdminRoute) {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape' && searchQuery) {
-        setSearchQuery('');
+      } else if (e.key === 'Escape') {
+        if (searchQuery) setSearchQuery('');
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAdminRoute, searchQuery]);
 
-  // Active apps filtered by search and sorted by admin sortOrder
+  // Filter apps (only active apps on public view)
   const query = searchQuery.trim().toLowerCase();
-  const visibleApps = useMemo(() => {
-    return apps
-      .filter((app) => app.status === 'active')
-      .filter((app) => {
-        if (!query) return true;
-        return (
-          app.name.toLowerCase().includes(query) ||
-          app.badge.toLowerCase().includes(query) ||
-          app.category.toLowerCase().includes(query)
-        );
-      })
-      .sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [apps, query]);
+  const visibleApps = apps
+    .filter(app => app.status === 'active')
+    .filter(app => {
+      if (!query) return true;
+      return (
+        app.name.toLowerCase().includes(query) ||
+        app.badge.toLowerCase().includes(query) ||
+        app.category.toLowerCase().includes(query)
+      );
+    })
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  const formatDownloads = (count: number) => {
-    if (!count || count <= 0) return '1K+ Downloads';
-    if (count >= 1000000) return `${(count / 1000000).toFixed(1).replace('.0', '')}M+ Downloads`;
-    if (count >= 1000) return `${(count / 1000).toFixed(1).replace('.0', '')}K+ Downloads`;
-    return `${count}+ Downloads`;
-  };
-
-  // Direct R2 APK download handler
+  // Handle Download Click
   const handleDownloadClick = (e: React.MouseEvent, app: AppItem) => {
-    e.stopPropagation();
     try {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       const x = (rect.left + rect.width / 2) / window.innerWidth;
       const y = (rect.top + rect.height / 2) / window.innerHeight;
 
       confetti({
-        particleCount: 28,
-        spread: 55,
+        particleCount: 30,
+        spread: 60,
         origin: { x, y },
-        colors: ['#fbbf24', '#facc15', '#38bdf8', '#ffffff'],
+        colors: ['#6366f1', '#4f46e5', '#38bdf8', '#10b981', '#f59e0b'],
         disableForReducedMotion: true
       });
-    } catch {}
+    } catch (err) {
+      // fallback
+    }
 
     incrementDownloadCount(app.id);
-    setAppsState((prev) =>
-      prev.map((a) => (a.id === app.id ? { ...a, downloads: (a.downloads || 0) + 1 } : a))
+    setAppsState(prev => 
+      prev.map(a => a.id === app.id ? { ...a, downloads: (a.downloads || 0) + 1 } : a)
     );
 
     if (isSupabaseConfigured()) {
@@ -235,10 +225,11 @@ export function App() {
     }
 
     if (app.downloadUrl.startsWith('blob:')) {
-      alert(`The temporary session link for "${app.name}" has expired. Please update it in the Admin Panel.`);
+      alert(`The temporary session link for "${app.name}" has expired. Please update it in the Admin Panel with a permanent Cloud Storage or external download link.`);
       return;
     }
 
+    // Direct APK file download & trigger Android package installer
     const { url: finalDownloadUrl, fileName, isDirect } = buildDownloadUrl(
       app.downloadUrl,
       app.apkFileName,
@@ -249,6 +240,10 @@ export function App() {
     link.href = finalDownloadUrl;
     link.setAttribute('download', fileName);
 
+    // CRITICAL: Do NOT set target="_blank" for direct APK downloads!
+    // When target="_blank" is used, mobile browsers navigate away to a blank tab on the Supabase domain,
+    // which displays an external grey warning popup sheet. By leaving target unset and using
+    // Content-Disposition: attachment, Chrome & Android stay on the current website and download directly in the background.
     if (!isDirect) {
       link.setAttribute('target', '_blank');
       link.setAttribute('rel', 'noopener noreferrer');
@@ -261,14 +256,26 @@ export function App() {
         document.body.removeChild(link);
       }
     }, 200);
-
-    setRecentId(app.id);
-    setTimeout(() => setRecentId(null), 1800);
   };
 
+  // Secret footer click to open admin
+  const handleSecretFooterClick = () => {
+    setSecretClicks(prev => {
+      const next = prev + 1;
+      if (next >= 3) {
+        navigateToAdmin();
+        return 0;
+      }
+      return next;
+    });
+  };
+
+  // =========================================================================
+  // IF USER IS ON /admin ROUTE -> RENDER DEDICATED FULL-PAGE ADMIN DASHBOARD
+  // =========================================================================
   if (isAdminRoute) {
     return (
-      <AdminPage
+      <AdminPage 
         apps={apps}
         setApps={setApps}
         settings={settings}
@@ -278,158 +285,190 @@ export function App() {
     );
   }
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) {
-      searchInputRef.current?.focus();
-    } else {
-      searchInputRef.current?.blur();
-    }
-  };
-
+  // =========================================================================
+  // OTHERWISE -> RENDER PUBLIC USER WEBSITE
+  // =========================================================================
   return (
-    <div className="simple-purple-root">
-      <main className="simple-list-container">
-        {/* Clean Purple & Gold Search Bar with Search Button */}
-        <form className="simple-search-bar" onSubmit={handleSearchSubmit} role="search">
-          <Search size={16} className="simple-search-icon" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            className="simple-search-input"
-            placeholder="Search apps or games..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Search apps"
-          />
-          {query === 'admin' && (
-            <button
-              type="button"
-              className="simple-search-clear"
-              onClick={navigateToAdmin}
-              title="Open Admin Portal"
-            >
-              <Lock size={14} />
-            </button>
-          )}
-          {searchQuery && (
-            <button
-              type="button"
-              className="simple-search-clear"
-              onClick={() => {
-                setSearchQuery('');
-                searchInputRef.current?.focus();
-              }}
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          )}
-          <button type="submit" className="simple-search-btn" aria-label="Search">
-            <Search size={14} />
-            <span>Search</span>
-          </button>
-        </form>
+    <div className="app-container">
+      {/* Header (Admin Box Completely Removed for public visitors) */}
+      <header className="site-header">
+        <div className="header-inner">
+          <div 
+            className="brand-wrapper" 
+            onClick={() => { setSearchQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            title={settings.siteName}
+          >
+            <div className="brand-icon-box">
+              <Rocket size={28} />
+            </div>
+            <h1 className="brand-title">{settings.siteName}</h1>
+          </div>
+        </div>
+      </header>
 
-        {isLoading ? (
-          <div className="simple-cards-stack">
-            {Array.from({ length: 7 }).map((_, idx) => (
-              <div key={`skel-${idx}`} className="simple-card-skeleton">
-                <div className="simple-skel-logo" />
-                <div className="simple-skel-mid">
-                  <div className="simple-skel-line-title" />
-                  <div className="simple-skel-line-sub" />
-                  <div className="simple-skel-line-gold" />
-                </div>
-                <div className="simple-skel-btn" />
-              </div>
-            ))}
-          </div>
-        ) : visibleApps.length === 0 ? (
-          <div className="simple-empty-box">
-            <p className="simple-empty-text">
-              {searchQuery.trim()
-                ? `No apps found matching "${searchQuery}"`
-                : 'No apps available right now.'}
-            </p>
-            {searchQuery.trim() && (
-              <button
-                type="button"
-                className="simple-gold-btn"
-                onClick={() => {
-                  setSearchQuery('');
-                  searchInputRef.current?.focus();
-                }}
-              >
-                Show All Apps
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="simple-cards-stack">
-            {visibleApps.map((app) => {
-              const isStarting = recentId === app.id;
-              return (
-                <article
-                  key={app.id}
-                  className="simple-app-card"
-                  onClick={(e) => handleDownloadClick(e, app)}
+      {/* Hero & Search Bar (Clean floating search without verified app pill) */}
+      <section className="hero-wrapper">
+        <div className="search-container">
+          <div className="search-glass-box">
+            <span className="search-leading-icon">
+              <Search size={20} strokeWidth={2.4} />
+            </span>
+            <input 
+              ref={searchInputRef}
+              type="text" 
+              className="search-core-input" 
+              placeholder="Search games, utilities, and..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Search apps"
+            />
+            <div className="search-trailing-actions">
+              {query === 'admin' && (
+                <button 
+                  type="button" 
+                  className="btn-clear-search" 
+                  onClick={navigateToAdmin}
+                  title="Open Admin Portal"
+                  style={{ color: '#6366f1' }}
                 >
-                  {/* Left: Squircle Logo with Subtle Gold Border */}
-                  <div className="simple-icon-frame">
-                    <img
-                      src={app.logo}
-                      alt={`${app.name} icon`}
-                      className="simple-app-icon"
-                      loading="eager"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231d4ed8'/><text x='50' y='58' font-size='32' font-weight='bold' fill='%23ffffff' text-anchor='middle'>${encodeURIComponent(app.name.slice(0, 2).toUpperCase())}</text></svg>`;
-                      }}
-                    />
-                  </div>
-
-                  {/* Middle: App Name, Subline Stats, Gold Highlight */}
-                  <div className="simple-card-info">
-                    <h2 className="simple-app-name" title={app.name}>
-                      {app.name}
-                    </h2>
-                    <div className="simple-sub-stats">
-                      ↓ {formatDownloads(app.downloads)} · {app.size || '34 MB'}
-                    </div>
-                    <div className="simple-gold-line">
-                      ★ {app.rating.toFixed(1)} · {app.badge || 'Verified Safe'}
-                    </div>
-                  </div>
-
-                  {/* Right: Solid Gold Pill Button */}
-                  <div className="simple-action-wrap">
-                    <button
-                      type="button"
-                      className={`simple-gold-btn ${isStarting ? 'starting' : ''}`}
-                      onClick={(e) => handleDownloadClick(e, app)}
-                      aria-label={`Download ${app.name}`}
-                    >
-                      {isStarting ? 'Starting...' : 'Download'}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
+                  <Lock size={16} />
+                </button>
+              )}
+              {searchQuery ? (
+                <button 
+                  type="button" 
+                  className="btn-clear-search" 
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                >
+                  <X size={16} strokeWidth={2.5} />
+                </button>
+              ) : (
+                <span className="kbd-shortcut" title="Press '/' to search">/</span>
+              )}
+            </div>
           </div>
-        )}
+        </div>
+      </section>
+
+      {/* Main Apps Grid (3 columns on desktop, 2 on tablet, 1 on mobile) */}
+      <main className="main-wrapper">
+        <div className="grid-apps">
+          {isLoading ? (
+            /* Skeleton Loading State (Ultra Smooth Pulse Shimmer) */
+            Array.from({ length: 6 }).map((_, idx) => (
+              <div key={`skeleton-${idx}`} className="card-skeleton">
+                <div className="skeleton-icon skeleton-shimmer" />
+                <div className="skeleton-info">
+                  <div className="skeleton-title skeleton-shimmer" />
+                  <div className="skeleton-badge skeleton-shimmer" />
+                </div>
+                <div className="skeleton-button skeleton-shimmer" />
+              </div>
+            ))
+          ) : visibleApps.length === 0 ? (
+            searchQuery.trim() ? (
+              <div className="empty-state-card animate-fade-in">
+                <div className="empty-icon-box">
+                  <Search size={32} />
+                </div>
+                <h2 className="empty-state-title">No matching apps found</h2>
+                <p className="empty-state-desc">
+                  We couldn&rsquo;t find any app matching &ldquo;<span style={{ color: '#4f46e5', fontWeight: 600 }}>{searchQuery}</span>&rdquo;. Check for spelling errors or try another search term.
+                </p>
+                <button 
+                  type="button" 
+                  className="btn-reset-search"
+                  onClick={() => setSearchQuery('')}
+                >
+                  Clear Search
+                </button>
+              </div>
+            ) : (
+              <div className="empty-state-card animate-fade-in">
+                <div className="empty-icon-box" style={{ background: '#eef2ff', color: '#4f46e5' }}>
+                  <Rocket size={32} />
+                </div>
+                <h2 className="empty-state-title">App Catalog Updating</h2>
+                <p className="empty-state-desc">
+                  Verified applications and games are currently being prepared. Check back shortly!
+                </p>
+                <button 
+                  type="button" 
+                  className="btn-reset-search"
+                  onClick={() => window.location.reload()}
+                >
+                  Refresh Catalog
+                </button>
+              </div>
+            )
+          ) : (
+            visibleApps.map((app) => (
+              <div key={app.id} className="card-app animate-fade-in">
+                {/* App Logo */}
+                <div className="card-icon-wrap">
+                  <img 
+                    src={app.logo} 
+                    alt={`${app.name} icon`} 
+                    className="card-icon-img"
+                    loading="eager"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236366f1'/><text x='50' y='58' font-size='32' font-weight='bold' fill='%23ffffff' text-anchor='middle'>${encodeURIComponent(app.name.slice(0, 2).toUpperCase())}</text></svg>`;
+                    }}
+                  />
+                </div>
+
+                {/* App Info */}
+                <div className="card-info">
+                  <h3 className="card-title" title={app.name}>
+                    {app.name}
+                  </h3>
+                  <div className="card-meta">
+                    <span className="rating-badge">
+                      <Star size={12} className="star-icon" />
+                      <span>{app.rating.toFixed(1)}</span>
+                    </span>
+                    <span className="meta-bullet">•</span>
+                    <span className="verified-badge">
+                      <ShieldCheck size={12} className="verified-icon" />
+                      <span>{app.badge || 'Verified'}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Download Pill Button */}
+                <div className="card-action">
+                  <button 
+                    type="button" 
+                    className="btn-download-pill"
+                    onClick={(e) => handleDownloadClick(e, app)}
+                    aria-label={`Download ${app.name} APK`}
+                    title={`Download ${app.name} APK`}
+                  >
+                    <CloudDownload size={14} strokeWidth={2.4} />
+                    <span>{app.buttonText || 'Download APK'}</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </main>
 
-      {/* Footer matching exact 4-row Appvizo layout */}
+      {/* Footer matching exact 4-row layout from reference */}
       <footer className="site-footer">
         <div className="footer-layout">
           {/* Row 1: Home   Privacy Policy   Terms of Service */}
           <nav className="footer-links-row" aria-label="Footer Primary Navigation">
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="footer-nav-link"
               onClick={() => {
                 setSearchQuery('');
@@ -439,15 +478,15 @@ export function App() {
             >
               Home
             </button>
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="footer-nav-link"
               onClick={() => setActiveLegalModal('privacy')}
             >
               Privacy Policy
             </button>
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="footer-nav-link"
               onClick={() => setActiveLegalModal('terms')}
             >
@@ -457,8 +496,8 @@ export function App() {
 
           {/* Row 2: Contact Us */}
           <div className="footer-contact-row">
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="footer-nav-link"
               onClick={() => setActiveLegalModal('contact')}
             >
@@ -468,7 +507,7 @@ export function App() {
 
           {/* Row 3: © 2026 Appvizo. All rights reserved. */}
           <div className="footer-copy-row">
-            <p
+            <p 
               className="footer-copy-text"
               onClick={handleSecretFooterClick}
               title={settings.siteName}
@@ -486,8 +525,8 @@ export function App() {
         </div>
       </footer>
 
-      {/* Functional Legal & Contact Modals */}
-      <LegalModals
+      {/* Fully Functional Legal & Contact Modals */}
+      <LegalModals 
         activeModal={activeLegalModal}
         onClose={() => {
           setActiveLegalModal(null);
